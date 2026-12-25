@@ -1,10 +1,17 @@
 import streamlit as st
 from faster_whisper import WhisperModel
-model = WhisperModel(
-    "base",
-    device="cpu",
-    compute_type="int8"
-)
+@st.cache_resource
+def load_model():
+    model = WhisperModel(
+        "base",
+        device="cpu",
+        compute_type="int8"
+    )
+
+    return model
+
+
+model = load_model()
 st.title("ИИ-конспектировщик")
 
 st.write("Сайт для автоматического создания конспектов лекций из аудиозаписей.")
