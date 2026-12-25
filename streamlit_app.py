@@ -1,3 +1,4 @@
+
 import streamlit as st
 from faster_whisper import WhisperModel
 from transformers import AutoTokenizer, AutoModelForSeq2SeqLM
@@ -8,16 +9,14 @@ import torch
 # Загрузка модели Whisper
 @st.cache_resource
 def load_model():
-    model = WhisperModel(
+    return WhisperModel(
         "base",
         device="cpu",
         compute_type="int8"
     )
-    return model
 
 
-model = load_model()
-# Загрузка модели для создания конспекта
+# Загрузка модели ruT5
 @st.cache_resource
 def load_summarization_model():
     model_name = "cointegrated/rut5-base-absum"
@@ -29,6 +28,36 @@ def load_summarization_model():
     )
 
     return tokenizer, summarization_model
+
+
+# Функция создания конспекта
+def make_summary(text):
+    tokenizer, summarization_model = load_summarization_model()
+
+    inputs = tokenizer(
+        text,
+        return_tensors="pt",
+        max_length=512,
+        truncation=True
+    )
+
+    with torch.no_grad():
+        summary_ids = summarization_model.generate(
+            inputs["input_ids"],
+            max_length=200,
+            min_length=50,
+            num_beams=4,
+            early_stopping=True
+        )
+
+    summary = tokenizer.decode(
+        summary_ids[0],
+        skip_special_tokens=True
+    )
+
+    return summary
+
+
 # Заголовок сайта
 st.title("ИИ-конспектировщик")
 
@@ -43,48 +72,76 @@ audio_file = st.file_uploader(
     type=["wav", "mp3", "m4a", "ogg", "flac"]
 )
 
-# Проверка загрузки аудио
+# Обработка аудиозаписи
 if audio_file is not None:
-    st.success("Аудиозапись успешно загружена!")
 
+    st.success("Аудиозапись успешно загружена!")
     st.write("Название файла:", audio_file.name)
 
-    # Кнопка распознавания речи
-    if st.button("Распознать речь"):
+    if st.button("Создать конспект"):
 
-        with st.spinner("Распознаём аудиозапись..."):
+        temp_audio_path = None
 
-            # Создание временного файла
-            file_extension = os.path.splitext(audio_file.name)[1]
+        try:
+            # Распознавание речи
+            with st.spinner("Распознаём аудиозапись..."):
 
-            with tempfile.NamedTemporaryFile(
-                delete=False,
-                suffix=file_extension
-            ) as temp_audio:
+                file_extension = os.path.splitext(
+                    audio_file.name
+                )[1]
 
-                temp_audio.write(audio_file.getvalue())
-                temp_audio_path = temp_audio.name
+                with tempfile.NamedTemporaryFile(
+                    delete=False,
+                    suffix=file_extension
+                ) as temp_audio:
 
-            try:
-                # Распознавание речи
-                segments, info = model.transcribe(
+                    temp_audio.write(audio_file.getvalue())
+                    temp_audio_path = temp_audio.name
+
+                whisper_model = load_model()
+
+                segments, info = whisper_model.transcribe(
                     temp_audio_path
                 )
 
-                # Сбор распознанного текста
-                transcript = ""
+                transcript = " ".join(
+                    segment.text for segment in segments
+                ).strip()
 
-                for segment in segments:
-                    transcript += segment.text + " "
+            if not transcript:
+                st.warning("Не удалось распознать речь в аудиозаписи.")
 
-                # Вывод результата
+            else:
                 st.subheader("Распознанный текст")
-                st.write(transcript)
+                st.text_area(
+                    "Текст лекции",
+                    transcript,
+                    height=250
+                )
 
-            except Exception as error:
-                st.error(f"Ошибка при распознавании: {error}")
+                # Создание конспекта
+                with st.spinner("Создаём конспект..."):
 
-            finally:
-                # Удаление временного файла
-                if os.path.exists(temp_audio_path):
-                    os.remove(temp_audio_path)
+                    summary = make_summary(transcript)
+
+                st.subheader("Готовый конспект")
+                st.write(summary)
+
+                # Скачивание конспекта
+                st.download_button(
+                    label="Скачать конспект",
+                    data=summary,
+                    file_name="konspekt.txt",
+                    mime="text/plain"
+                )
+
+        except Exception as error:
+            st.error(f"Ошибка при обработке: {error}")
+
+        finally:
+            # Удаление временного аудиофайла
+            if (
+                temp_audio_path is not None
+                and os.path.exists(temp_audio_path)
+            ):
+                os.remove(temp_audio_path)
