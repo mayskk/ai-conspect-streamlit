@@ -1,5 +1,5 @@
 import streamlit as st
-
+from faster_whisper import WhisperModel
 st.title("ИИ-конспектировщик")
 
 st.write("Сайт для автоматического создания конспектов лекций из аудиозаписей.")
