@@ -66,17 +66,47 @@ st.write(
     "лекций из аудиозаписей."
 )
 
-# Загрузка аудиофайла
-audio_file = st.file_uploader(
-    "Загрузите аудиозапись лекции",
-    type=["wav", "mp3", "m4a", "ogg", "flac"]
+# Выбор способа получения аудио
+st.subheader("Добавить аудиозапись")
+
+tab1, tab2 = st.tabs([
+    "Загрузить файл",
+    "Записать с микрофона"
+])
+
+# Первая вкладка — загрузка файла
+with tab1:
+    uploaded_audio = st.file_uploader(
+        "Выберите аудиофайл",
+        type=["wav", "mp3", "m4a", "ogg", "flac"]
+    )
+
+# Вторая вкладка — запись с микрофона
+with tab2:
+    recorded_audio = st.audio_input(
+        "Нажмите, чтобы записать лекцию",
+        sample_rate=16000
+    )
+
+# Выбор аудиозаписи
+audio_file = (
+    uploaded_audio
+    if uploaded_audio is not None
+    else recorded_audio
 )
 
 # Обработка аудиозаписи
 if audio_file is not None:
 
-    st.success("Аудиозапись успешно загружена!")
-    st.write("Название файла:", audio_file.name)
+    st.success("Аудиозапись успешно получена!")
+
+    st.write(
+        "Название файла:",
+        audio_file.name
+    )
+
+    # Прослушивание записи
+    st.audio(audio_file)
 
     if st.button("Создать конспект"):
 
@@ -88,7 +118,7 @@ if audio_file is not None:
 
                 file_extension = os.path.splitext(
                     audio_file.name
-                )[1]
+                )[1] or ".wav"
 
                 with tempfile.NamedTemporaryFile(
                     delete=False,
@@ -108,11 +138,17 @@ if audio_file is not None:
                     segment.text for segment in segments
                 ).strip()
 
+            # Проверка распознанного текста
             if not transcript:
-                st.warning("Не удалось распознать речь в аудиозаписи.")
+
+                st.warning(
+                    "Не удалось распознать речь в аудиозаписи."
+                )
 
             else:
+
                 st.subheader("Распознанный текст")
+
                 st.text_area(
                     "Текст лекции",
                     transcript,
@@ -125,6 +161,7 @@ if audio_file is not None:
                     summary = make_summary(transcript)
 
                 st.subheader("Готовый конспект")
+
                 st.write(summary)
 
                 # Скачивание конспекта
@@ -136,9 +173,13 @@ if audio_file is not None:
                 )
 
         except Exception as error:
-            st.error(f"Ошибка при обработке: {error}")
+
+            st.error(
+                f"Ошибка при обработке: {error}"
+            )
 
         finally:
+
             # Удаление временного аудиофайла
             if (
                 temp_audio_path is not None
