@@ -17,7 +17,18 @@ def load_model():
 
 
 model = load_model()
+# Загрузка модели для создания конспекта
+@st.cache_resource
+def load_summarization_model():
+    model_name = "cointegrated/rut5-base-absum"
 
+    tokenizer = AutoTokenizer.from_pretrained(model_name)
+
+    summarization_model = AutoModelForSeq2SeqLM.from_pretrained(
+        model_name
+    )
+
+    return tokenizer, summarization_model
 # Заголовок сайта
 st.title("ИИ-конспектировщик")
 
