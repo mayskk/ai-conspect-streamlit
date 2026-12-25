@@ -1,8 +1,9 @@
-
 import streamlit as st
 from faster_whisper import WhisperModel
+from transformers import AutoTokenizer, AutoModelForSeq2SeqLM
 import tempfile
 import os
+import torch
 
 # Загрузка модели Whisper
 @st.cache_resource
