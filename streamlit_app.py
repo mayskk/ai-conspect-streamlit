@@ -1,54 +1,35 @@
 
 import streamlit as st
 from faster_whisper import WhisperModel
-from transformers import AutoTokenizer, AutoModelForSeq2SeqLM
 import tempfile
 import os
-import torch
 import re
 from collections import Counter
 
-# Настройки страницы
+
+# Настройки сайта
 st.set_page_config(
     page_title="ИИ-конспектировщик",
-    page_icon="🎓",
-    layout="centered"
+    page_icon="🎓"
 )
 
 
-# Загрузка модели Whisper
+# Загрузка модели распознавания речи
 @st.cache_resource
 def load_model():
-    return WhisperModel(
+    model = WhisperModel(
         "base",
         device="cpu",
         compute_type="int8"
     )
+    return model
 
 
-# Загрузка модели ruT5
-@st.cache_resource
-def load_summarization_model():
-    model_name = "cointegrated/rut5-base-absum"
+# Функция создания конспекта
+def make_summary(text):
 
-    tokenizer = AutoTokenizer.from_pretrained(model_name)
-
-    model = AutoModelForSeq2SeqLM.from_pretrained(
-        model_name
-    )
-
-    model.eval()
-
-    return tokenizer, model
-
-
-# Запасной алгоритм создания конспекта
-def extractive_summary(text):
-
-    sentences = re.split(
-        r'(?<=[.!?])\s+',
-        text.strip()
-    )
+    # Разделяем текст на предложения
+    sentences = re.split(r'(?<=[.!?])\s+', text)
 
     sentences = [
         sentence.strip()
@@ -56,27 +37,33 @@ def extractive_summary(text):
         if len(sentence.split()) >= 4
     ]
 
+    if not sentences:
+        return "Не удалось создать конспект."
+
     if len(sentences) <= 3:
         return " ".join(sentences)
 
+    # Слова, которые не несут основной смысловой нагрузки
     stop_words = {
-        "и", "в", "во", "на", "с", "со", "по", "к", "у",
-        "из", "от", "до", "за", "для", "а", "но", "или",
-        "что", "это", "как", "так", "же", "не", "ни",
-        "он", "она", "они", "мы", "вы", "их", "его",
-        "ее", "который", "которая", "которые", "при",
+        "и", "в", "во", "на", "с", "со", "по", "к",
+        "у", "из", "от", "до", "за", "для", "а",
+        "но", "или", "что", "это", "как", "так",
+        "же", "не", "ни", "он", "она", "они",
+        "мы", "вы", "их", "его", "ее", "при",
         "быть", "был", "была", "были", "есть"
     }
 
+    # Считаем частоту значимых слов
     words = re.findall(r"[а-яёa-z]+", text.lower())
 
-    words = [
+    useful_words = [
         word for word in words
         if len(word) > 2 and word not in stop_words
     ]
 
-    frequencies = Counter(words)
+    frequencies = Counter(useful_words)
 
+    # Оцениваем важность каждого предложения
     scored_sentences = []
 
     for index, sentence in enumerate(sentences):
@@ -86,21 +73,29 @@ def extractive_summary(text):
             sentence.lower()
         )
 
-        useful_words = [
+        sentence_words = [
             word for word in sentence_words
             if len(word) > 2 and word not in stop_words
         ]
 
-        if useful_words:
+        if sentence_words:
             score = sum(
-                frequencies[word] for word in useful_words
-            ) / len(useful_words)
+                frequencies[word]
+                for word in sentence_words
+            ) / len(sentence_words)
         else:
             score = 0
 
-        scored_sentences.append((score, index, sentence))
+        scored_sentences.append(
+            (score, index, sentence)
+        )
 
-    count = max(3, round(len(sentences) * 0.4))
+    # Выбираем важные предложения
+    count = max(
+        3,
+        round(len(sentences) * 0.6)
+    )
+
     count = min(count, 8, len(sentences))
 
     selected = sorted(
@@ -109,113 +104,14 @@ def extractive_summary(text):
         reverse=True
     )[:count]
 
+    # Возвращаем предложения в исходном порядке
     selected.sort(key=lambda item: item[1])
 
-    return " ".join(
+    summary = " ".join(
         item[2] for item in selected
     )
 
-
-# Создание конспекта с помощью ruT5
-def make_summary(text):
-
-    tokenizer, model = load_summarization_model()
-
-    sentences = re.split(
-        r'(?<=[.!?])\s+',
-        text.strip()
-    )
-
-    # Разделение длинного текста на части
-    chunks = []
-    current_chunk = ""
-
-    for sentence in sentences:
-
-        if not sentence.strip():
-            continue
-
-        candidate = (
-            current_chunk + " " + sentence
-        ).strip()
-
-        token_count = len(
-            tokenizer.encode(
-                candidate,
-                add_special_tokens=True
-            )
-        )
-
-        if token_count > 400 and current_chunk:
-            chunks.append(current_chunk)
-            current_chunk = sentence
-        else:
-            current_chunk = candidate
-
-    if current_chunk:
-        chunks.append(current_chunk)
-
-    summaries = []
-
-    # Обработка каждой части
-    for chunk in chunks:
-
-        inputs = tokenizer(
-            chunk,
-            return_tensors="pt",
-            max_length=512,
-            truncation=True
-        )
-
-        with torch.no_grad():
-
-            summary_ids = model.generate(
-                inputs["input_ids"],
-                attention_mask=inputs["attention_mask"],
-                max_new_tokens=150,
-                num_beams=4,
-                repetition_penalty=2.0,
-                no_repeat_ngram_size=3,
-                length_penalty=1.2,
-                early_stopping=True
-            )
-
-        summary = tokenizer.decode(
-            summary_ids[0],
-            skip_special_tokens=True
-        ).strip()
-
-        # Проверка качества результата
-        original_words = len(chunk.split())
-        summary_words = len(summary.split())
-
-        if (
-            not summary
-            or summary_words < 8
-            or summary_words < original_words * 0.15
-        ):
-            summary = extractive_summary(chunk)
-
-        summaries.append(summary)
-
-    result = " ".join(summaries).strip()
-
-    # Удаление случайных повторов предложений
-    unique_sentences = []
-    seen = set()
-
-    for sentence in re.split(
-        r'(?<=[.!?])\s+',
-        result
-    ):
-
-        normalized = sentence.lower().strip()
-
-        if normalized and normalized not in seen:
-            seen.add(normalized)
-            unique_sentences.append(sentence)
-
-    return " ".join(unique_sentences)
+    return summary
 
 
 # Заголовок сайта
@@ -226,6 +122,7 @@ st.write(
     "лекций из аудиозаписей."
 )
 
+
 # Выбор способа получения аудио
 st.subheader("Добавить аудиозапись")
 
@@ -234,6 +131,8 @@ tab1, tab2 = st.tabs([
     "🎙️ Записать с микрофона"
 ])
 
+
+# Загрузка готовой записи
 with tab1:
 
     uploaded_audio = st.file_uploader(
@@ -241,6 +140,8 @@ with tab1:
         type=["wav", "mp3", "m4a", "ogg", "flac"]
     )
 
+
+# Запись через микрофон
 with tab2:
 
     recorded_audio = st.audio_input(
@@ -248,7 +149,8 @@ with tab2:
         sample_rate=16000
     )
 
-# Выбор аудио
+
+# Выбираем аудиозапись
 audio_file = (
     uploaded_audio
     if uploaded_audio is not None
@@ -261,23 +163,17 @@ if audio_file is not None:
 
     st.success("Аудиозапись успешно получена!")
 
-    st.write(
-        "Название файла:",
-        audio_file.name
-    )
+    st.write("Название файла:", audio_file.name)
 
     st.audio(audio_file)
 
-    if st.button(
-        "Создать конспект",
-        type="primary"
-    ):
+    if st.button("Создать конспект", type="primary"):
 
         temp_audio_path = None
 
         try:
 
-            # Сохранение временного аудиофайла
+            # Сохраняем аудио во временный файл
             file_extension = (
                 os.path.splitext(audio_file.name)[1]
                 or ".wav"
@@ -288,16 +184,13 @@ if audio_file is not None:
                 suffix=file_extension
             ) as temp_audio:
 
-                temp_audio.write(
-                    audio_file.getvalue()
-                )
+                temp_audio.write(audio_file.getvalue())
 
                 temp_audio_path = temp_audio.name
 
-            # Распознавание речи
-            with st.spinner(
-                "Распознаём лекцию..."
-            ):
+
+            # Распознаём речь
+            with st.spinner("Распознаём лекцию..."):
 
                 whisper_model = load_model()
 
@@ -312,6 +205,8 @@ if audio_file is not None:
                     segment.text for segment in segments
                 ).strip()
 
+
+            # Проверяем результат распознавания
             if not transcript:
 
                 st.warning(
@@ -329,18 +224,19 @@ if audio_file is not None:
                     height=250
                 )
 
-                # Создание конспекта
-                with st.spinner(
-                    "Создаём конспект..."
-                ):
+
+                # Создаём конспект
+                with st.spinner("Создаём конспект..."):
 
                     summary = make_summary(transcript)
+
 
                 st.subheader("Готовый конспект")
 
                 st.write(summary)
 
-                # Скачивание конспекта
+
+                # Скачивание результата
                 st.download_button(
                     label="Скачать конспект",
                     data=summary,
@@ -348,9 +244,8 @@ if audio_file is not None:
                     mime="text/plain"
                 )
 
-                st.success(
-                    "Конспект успешно создан!"
-                )
+                st.success("Конспект успешно создан!")
+
 
         except Exception as error:
 
@@ -358,9 +253,10 @@ if audio_file is not None:
                 f"Ошибка при обработке: {error}"
             )
 
+
         finally:
 
-            # Удаление временного файла
+            # Удаляем временный аудиофайл
             if (
                 temp_audio_path is not None
                 and os.path.exists(temp_audio_path)
