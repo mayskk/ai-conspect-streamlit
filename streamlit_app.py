@@ -44,9 +44,12 @@ def make_summary(text):
     with torch.no_grad():
         summary_ids = summarization_model.generate(
             inputs["input_ids"],
-            max_length=200,
-            min_length=50,
+            attention_mask=inputs["attention_mask"],
+            max_new_tokens=120,
+            min_new_tokens=20,
             num_beams=4,
+            repetition_penalty=2.0,
+            no_repeat_ngram_size=3,
             early_stopping=True
         )
 
